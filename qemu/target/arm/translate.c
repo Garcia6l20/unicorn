@@ -11703,6 +11703,7 @@ static void thumb_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
         
         // Sync PC in advance
         gen_set_pc_im(dc, dc->base.pc_next - insn_size);
+        gen_set_condexec(dc);
 
         if (uc->no_exit_request) {
             gen_uc_tracecode(tcg_ctx, insn_size, UC_HOOK_CODE_IDX | UC_HOOK_FLAG_NO_STOP, uc, dc->base.pc_next - insn_size);
@@ -11711,6 +11712,12 @@ static void thumb_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
         }
         // the callback might want to stop emulation immediately
         check_exit_request(tcg_ctx);
+
+        if (dc->condexec_mask) {
+            TCGv_i32 zero = tcg_temp_new_i32(tcg_ctx);
+            tcg_gen_movi_i32(tcg_ctx, zero, 0);
+            store_cpu_field(tcg_ctx, zero, condexec_bits);
+        }
     }
 
     tcg_ctx->uc_insn_mem_access = false;

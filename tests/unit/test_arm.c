@@ -7280,6 +7280,113 @@ static void test_arm_mem_unmap_after_warm_tlb(void)
     free(host);
 }
 
+typedef struct _IT_HOOK_LOG {
+    uint64_t at[16];
+    uint32_t it[16];
+    int count;
+} IT_HOOK_LOG;
+
+static uint32_t it_hook_state(uint32_t xpsr)
+{
+    return ((xpsr >> 25) & 3) | ((xpsr >> 8) & 0xfc);
+}
+
+static void it_hook_record(uc_engine *uc, uint64_t address, uint32_t size,
+                           void *user_data)
+{
+    IT_HOOK_LOG *log = user_data;
+    uint32_t xpsr;
+
+    OK(uc_reg_read(uc, UC_ARM_REG_XPSR, &xpsr));
+    if (log->count < 16) {
+        log->at[log->count] = address;
+        log->it[log->count] = it_hook_state(xpsr);
+        log->count++;
+    }
+}
+
+static uint32_t it_hook_at(IT_HOOK_LOG *log, uint64_t address)
+{
+    int i;
+
+    for (i = 0; i < log->count; i++) {
+        if (log->at[i] == address) {
+            return log->it[i];
+        }
+    }
+    return 0xffffffff;
+}
+
+static void it_hook_walk(uint64_t start)
+{
+    uc_engine *uc;
+    uc_hook hook;
+    IT_HOOK_LOG log = {{0}, {0}, 0};
+    uint32_t data = code_start + 0x3000;
+    uint32_t zero = 0;
+    char code[] = "\x00\x29\x5e\xbf\x03\x68\x43\xea\x02\x03\x03\x60\x00\xbf"
+                  "\x00\xbf";
+    uint64_t end = start + sizeof(code) - 1;
+
+    uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS, code,
+                    sizeof(code) - 1, UC_CPU_ARM_CORTEX_M33);
+    OK(uc_mem_write(uc, start, code, sizeof(code) - 1));
+    OK(uc_reg_write(uc, UC_ARM_REG_R0, &data));
+    OK(uc_reg_write(uc, UC_ARM_REG_R1, &zero));
+    OK(uc_hook_add(uc, &hook, UC_HOOK_CODE, it_hook_record, &log, start, end));
+    OK(uc_emu_start(uc, start | 1, end, 0, 0));
+    TEST_CHECK(it_hook_at(&log, start + 2) == 0);
+    TEST_CHECK(it_hook_at(&log, start + 4) == 0x5e);
+    TEST_MSG("ldrpl 0x%x", it_hook_at(&log, start + 4));
+    TEST_CHECK(it_hook_at(&log, start + 6) == 0x5c);
+    TEST_MSG("orrpl.w 0x%x", it_hook_at(&log, start + 6));
+    TEST_CHECK(it_hook_at(&log, start + 10) == 0x58);
+    TEST_MSG("strpl 0x%x", it_hook_at(&log, start + 10));
+    TEST_CHECK(it_hook_at(&log, start + 12) == 0);
+    TEST_CHECK(it_hook_at(&log, start + 14) == 0);
+    OK(uc_close(uc));
+}
+
+static void test_arm_it_state_at_code_hook(void)
+{
+    it_hook_walk(code_start);
+}
+
+static void test_arm_it_state_at_code_hook_page_split(void)
+{
+    it_hook_walk(code_start + 0x1000 - 6);
+}
+
+static void test_arm_it_state_after_hooked_last_insn(void)
+{
+    uc_engine *uc;
+    uc_hook hook;
+    IT_HOOK_LOG log = {{0}, {0}, 0};
+    uint32_t data = code_start + 0x3000;
+    uint32_t zero = 0;
+    uint32_t r4;
+    uint32_t xpsr;
+    char code[] = "\x00\x29\x5e\xbf\x03\x68\x43\xea\x02\x03\x03\x60\x01\x29"
+                  "\xff\xe7\x01\x34\x00\xbf";
+    uint64_t end = code_start + sizeof(code) - 1;
+
+    uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS, code,
+                    sizeof(code) - 1, UC_CPU_ARM_CORTEX_M33);
+    OK(uc_reg_write(uc, UC_ARM_REG_R0, &data));
+    OK(uc_reg_write(uc, UC_ARM_REG_R1, &zero));
+    OK(uc_reg_write(uc, UC_ARM_REG_R4, &zero));
+    OK(uc_hook_add(uc, &hook, UC_HOOK_CODE, it_hook_record, &log,
+                   code_start + 10, code_start + 10));
+    OK(uc_emu_start(uc, code_start | 1, end, 0, 0));
+    TEST_CHECK(it_hook_at(&log, code_start + 10) == 0x58);
+    OK(uc_reg_read(uc, UC_ARM_REG_R4, &r4));
+    TEST_CHECK(r4 == 1);
+    TEST_MSG("r4 %u", r4);
+    OK(uc_reg_read(uc, UC_ARM_REG_XPSR, &xpsr));
+    TEST_CHECK(it_hook_state(xpsr) == 0);
+    OK(uc_close(uc));
+}
+
 TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_mem_protect_joins_regions",
               test_arm_mem_protect_joins_regions},
@@ -7522,4 +7629,9 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
               test_arm_exit_request_fast_path},
              {"test_arm_exit_request_pc_write", test_arm_exit_request_pc_write},
              {"test_arm_exit_request_vldr", test_arm_exit_request_vldr},
+             {"test_arm_it_state_at_code_hook", test_arm_it_state_at_code_hook},
+             {"test_arm_it_state_at_code_hook_page_split",
+              test_arm_it_state_at_code_hook_page_split},
+             {"test_arm_it_state_after_hooked_last_insn",
+              test_arm_it_state_after_hooked_last_insn},
              {NULL, NULL}};
