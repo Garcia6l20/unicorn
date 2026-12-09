@@ -7347,9 +7347,42 @@ static void it_hook_walk(uint64_t start)
     OK(uc_close(uc));
 }
 
+static void it_hook_skipped(uint64_t start)
+{
+    uc_engine *uc;
+    uc_hook hook;
+    IT_HOOK_LOG log = {{0}, {0}, 0};
+    uint32_t data = code_start + 0x3000;
+    uint32_t minus_one = 0xffffffff;
+    char code[] = "\x00\x29\x5e\xbf\x03\x68\x43\xea\x02\x03\x03\x60\x00\xbf"
+                  "\x00\xbf";
+    uint64_t end = start + sizeof(code) - 1;
+
+    uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS, code,
+                    sizeof(code) - 1, UC_CPU_ARM_CORTEX_M33);
+    OK(uc_mem_write(uc, start, code, sizeof(code) - 1));
+    OK(uc_reg_write(uc, UC_ARM_REG_R0, &data));
+    OK(uc_reg_write(uc, UC_ARM_REG_R1, &minus_one));
+    OK(uc_hook_add(uc, &hook, UC_HOOK_CODE, it_hook_record, &log, start, end));
+    OK(uc_emu_start(uc, start | 1, end, 0, 0));
+    TEST_CHECK(it_hook_at(&log, start + 4) == 0xffffffff);
+    TEST_CHECK(it_hook_at(&log, start + 6) == 0xffffffff);
+    TEST_CHECK(it_hook_at(&log, start + 10) == 0xffffffff);
+    TEST_CHECK(it_hook_at(&log, start + 12) == 0);
+    TEST_MSG("nop 0x%x", it_hook_at(&log, start + 12));
+    TEST_CHECK(it_hook_at(&log, start + 14) == 0);
+    OK(uc_close(uc));
+}
+
 static void test_arm_it_state_at_code_hook(void)
 {
     it_hook_walk(code_start);
+}
+
+static void test_arm_it_state_skipped_insns(void)
+{
+    it_hook_skipped(code_start);
+    it_hook_skipped(code_start + 0x1000 - 6);
 }
 
 static void test_arm_it_state_at_code_hook_page_split(void)
@@ -7634,4 +7667,5 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
               test_arm_it_state_at_code_hook_page_split},
              {"test_arm_it_state_after_hooked_last_insn",
               test_arm_it_state_after_hooked_last_insn},
+             {"test_arm_it_state_skipped_insns", test_arm_it_state_skipped_insns},
              {NULL, NULL}};
