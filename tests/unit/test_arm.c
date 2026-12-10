@@ -7546,24 +7546,63 @@ static void tb_itstate_write(uc_engine *uc, uint64_t offset, unsigned size,
     log->writes++;
 }
 
-static TB_ITSTATE_LOG tb_itstate_store(uint64_t start, const char *code,
-                                       size_t size, uint32_t r1)
+static uint64_t tb_itstate_read(uc_engine *uc, uint64_t offset, unsigned size,
+                                void *user_data)
+{
+    tb_itstate_write(uc, offset, size, 0, user_data);
+    return 0;
+}
+
+static unsigned tb_itstate_page(uc_engine *uc, uint64_t page, uint64_t address,
+                                uc_mem_attrs attrs, uc_mem_type access_type,
+                                void *user_data)
+{
+    return page == code_start + 0x3000 ? UC_BUS_FILTER_DATA : 0;
+}
+
+static int tb_itstate_access(uc_engine *uc, uint64_t address, unsigned size,
+                             uc_mem_attrs attrs, uc_mem_type access_type,
+                             uint64_t *value, void *user_data)
+{
+    tb_itstate_write(uc, address, size, 0, user_data);
+    return UC_BUS_ALLOW;
+}
+
+typedef enum _TB_ITSTATE_PATH {
+    TB_ITSTATE_MMIO,
+    TB_ITSTATE_BUS_FILTER,
+} TB_ITSTATE_PATH;
+
+static TB_ITSTATE_LOG tb_itstate_access_run(uint64_t start, const char *code,
+                                            size_t size, uint32_t r1,
+                                            TB_ITSTATE_PATH path)
 {
     uc_engine *uc;
     TB_ITSTATE_LOG log = {UC_ERR_OK, 0, 0};
-    uint32_t mmio = 0x40000000;
+    uint32_t target = path == TB_ITSTATE_MMIO ? 0x40000000 : code_start + 0x3000;
     uint32_t outside = 0;
 
     uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS, code,
                     size, UC_CPU_ARM_CORTEX_M33);
     OK(uc_mem_write(uc, start, code, size));
-    OK(uc_mmio_map(uc, mmio, 0x1000, NULL, NULL, tb_itstate_write, &log));
+    if (path == TB_ITSTATE_MMIO) {
+        OK(uc_mmio_map(uc, target, 0x1000, tb_itstate_read, &log,
+                       tb_itstate_write, &log));
+    } else {
+        OK(uc_ctl_bus_filter(uc, tb_itstate_page, tb_itstate_access, &log));
+    }
     OK(uc_reg_write(uc, UC_ARM_REG_R1, &r1));
-    OK(uc_reg_write(uc, UC_ARM_REG_R2, &mmio));
+    OK(uc_reg_write(uc, UC_ARM_REG_R2, &target));
     OK(uc_emu_start(uc, start | 1, start + size, 0, 0));
     uc_assert_err(UC_ERR_ARG, uc_ctl_access_tb_itstate(uc, &outside));
     OK(uc_close(uc));
     return log;
+}
+
+static TB_ITSTATE_LOG tb_itstate_store(uint64_t start, const char *code,
+                                       size_t size, uint32_t r1)
+{
+    return tb_itstate_access_run(start, code, size, r1, TB_ITSTATE_MMIO);
 }
 
 static void test_arm_access_tb_itstate_after_isb(void)
@@ -7583,6 +7622,30 @@ static void test_arm_access_tb_itstate_page_split(void)
     char code[] = "\x00\x29\x1c\xbf\x00\xbf\x10\x60\x00\xbf";
     TB_ITSTATE_LOG log = tb_itstate_store(code_start + 0x1000 - 6, code,
                                           sizeof(code) - 1, 1);
+
+    TEST_CHECK(log.writes == 1);
+    TEST_CHECK(log.err == UC_ERR_OK);
+    TEST_CHECK(log.itstate == 0x18);
+    TEST_MSG("itstate 0x%x", log.itstate);
+}
+
+static void test_arm_access_tb_itstate_load_after_isb(void)
+{
+    char code[] = "\x00\x29\x1c\xbf\xbf\xf3\x6f\x8f\x10\x68\x00\xbf";
+    TB_ITSTATE_LOG log =
+        tb_itstate_store(code_start, code, sizeof(code) - 1, 1);
+
+    TEST_CHECK(log.writes == 1);
+    TEST_CHECK(log.err == UC_ERR_OK);
+    TEST_CHECK(log.itstate == 0x18);
+    TEST_MSG("itstate 0x%x", log.itstate);
+}
+
+static void test_arm_access_tb_itstate_bus_filter(void)
+{
+    char code[] = "\x00\x29\x1c\xbf\xbf\xf3\x6f\x8f\x10\x60\x00\xbf";
+    TB_ITSTATE_LOG log = tb_itstate_access_run(
+        code_start, code, sizeof(code) - 1, 1, TB_ITSTATE_BUS_FILTER);
 
     TEST_CHECK(log.writes == 1);
     TEST_CHECK(log.err == UC_ERR_OK);
@@ -7860,4 +7923,8 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
               test_arm_access_tb_itstate_page_split},
              {"test_arm_access_tb_itstate_outside_block",
               test_arm_access_tb_itstate_outside_block},
+             {"test_arm_access_tb_itstate_load_after_isb",
+              test_arm_access_tb_itstate_load_after_isb},
+             {"test_arm_access_tb_itstate_bus_filter",
+              test_arm_access_tb_itstate_bus_filter},
              {NULL, NULL}};

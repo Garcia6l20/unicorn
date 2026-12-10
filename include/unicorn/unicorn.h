@@ -1011,11 +1011,14 @@ typedef enum uc_control_type {
     /**
      * Read the IT state, ITSTATE[7:0] as in EPSR, that the translated block
      * making the current guest access started with. Only meaningful inside
-     * a MMIO callback or a uc_cb_bus_access_t, where the CPU state holds the
+     * an MMIO callback or a uc_cb_bus_access_t, where the CPU state holds the
      * IT state 0 for a block that starts inside an IT block. The lookup
      * searches the translated blocks, so a host asks for it only when it
      * needs it. UC_ARCH_ARM only, UC_ERR_ARG on other architectures, for a
-     * write and outside an access.
+     * write and outside an access. Also UC_ERR_ARG inside an access of a
+     * block translated for one run only, such as a block past a fetch
+     * window, after a memory hook or UC_CTL_BUS_SYNC_PC earlier in the same
+     * block: the state sync removes that block from the lookup.
      * Read: @args = (uint32_t *) */
     UC_CTL_ACCESS_TB_ITSTATE,
 } uc_control_type;
