@@ -780,6 +780,23 @@ static inline void gen_set_condexec(DisasContext *s)
     }
 }
 
+static inline void gen_set_condexec_next(DisasContext *s)
+{
+    TCGContext *tcg_ctx = s->uc->tcg_ctx;
+    uint32_t cond;
+    uint32_t mask;
+
+    if (s->condexec_mask) {
+        cond = (s->condexec_cond & 0xe) | ((s->condexec_mask >> 4) & 1);
+        mask = (s->condexec_mask << 1) & 0x1f;
+        if (mask) {
+            TCGv_i32 tmp = tcg_temp_new_i32(tcg_ctx);
+            tcg_gen_movi_i32(tcg_ctx, tmp, (cond << 4) | (mask >> 1));
+            store_cpu_field(tcg_ctx, tmp, condexec_bits);
+        }
+    }
+}
+
 static inline void gen_set_pc_im(DisasContext *s, target_ulong val)
 {
     TCGContext *tcg_ctx = s->uc->tcg_ctx;
@@ -10921,6 +10938,7 @@ static bool trans_ISB(DisasContext *s, arg_ISB *a)
      * any pending interrupts immediately.
      */
     gen_uc_exit_before_goto_tb(s, s->base.pc_next);
+    gen_set_condexec_next(s);
     gen_goto_tb(s, 0, s->base.pc_next);
     return true;
 }
@@ -10937,6 +10955,7 @@ static bool trans_SB(DisasContext *s, arg_SB *a)
      */
     tcg_gen_mb(tcg_ctx, TCG_MO_ALL | TCG_BAR_SC);
     gen_uc_exit_before_goto_tb(s, s->base.pc_next);
+    gen_set_condexec_next(s);
     gen_goto_tb(s, 0, s->base.pc_next);
     return true;
 }

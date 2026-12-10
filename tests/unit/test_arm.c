@@ -7420,6 +7420,116 @@ static void test_arm_it_state_after_hooked_last_insn(void)
     OK(uc_close(uc));
 }
 
+typedef struct _IT_END_LOG {
+    int interrupts;
+    uint32_t it;
+    bool stop;
+} IT_END_LOG;
+
+static void it_end_interrupt(uc_engine *uc, uint32_t intno, void *user_data)
+{
+    IT_END_LOG *log = user_data;
+    uint32_t xpsr;
+
+    OK(uc_reg_read(uc, UC_ARM_REG_XPSR, &xpsr));
+    log->it = it_hook_state(xpsr);
+    log->interrupts++;
+    if (log->stop) {
+        OK(uc_emu_stop(uc));
+    }
+}
+
+static bool it_end_invalid(uc_engine *uc, void *user_data)
+{
+    IT_END_LOG *log = user_data;
+    uint32_t xpsr;
+
+    OK(uc_reg_read(uc, UC_ARM_REG_XPSR, &xpsr));
+    log->it = it_hook_state(xpsr);
+    log->interrupts++;
+    return false;
+}
+
+static uint32_t it_end_run(const char *insn, size_t insn_size, bool stop,
+                           IT_END_LOG *log)
+{
+    uc_engine *uc;
+    uc_hook hook;
+    char code[16];
+    size_t size = 0;
+    uint32_t one = 1;
+    uint32_t zero = 0;
+    uint32_t cp10_cp11 = 0x00f00000;
+    uint32_t pc;
+    uint32_t r3;
+    uint64_t end;
+    int runs;
+
+    memcpy(code + size, "\x00\x29\x14\xbf", 4);
+    size += 4;
+    memcpy(code + size, insn, insn_size);
+    size += insn_size;
+    memcpy(code + size, "\x01\x33\x00\xbf", 4);
+    size += 4;
+    end = code_start + size - 2;
+    uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS, code,
+                    size, UC_CPU_ARM_CORTEX_M33);
+    OK(uc_reg_write(uc, UC_ARM_REG_R0, &zero));
+    OK(uc_reg_write(uc, UC_ARM_REG_R1, &one));
+    OK(uc_reg_write(uc, UC_ARM_REG_R3, &zero));
+    OK(uc_reg_write(uc, UC_ARM_REG_CPACR_S, &cp10_cp11));
+    OK(uc_reg_write(uc, UC_ARM_REG_CPACR_NS, &cp10_cp11));
+    log->stop = stop;
+    OK(uc_hook_add(uc, &hook, UC_HOOK_INTR, it_end_interrupt, log, 1, 0));
+    OK(uc_hook_add(uc, &hook, UC_HOOK_INSN_INVALID, it_end_invalid, log, 1,
+                   0));
+    pc = code_start | 1;
+    for (runs = 0; runs < 4; runs++) {
+        uc_emu_start(uc, pc, end, 0, 0);
+        OK(uc_reg_read(uc, UC_ARM_REG_PC, &pc));
+        if (pc == end || stop) {
+            break;
+        }
+        pc |= 1;
+    }
+    OK(uc_reg_read(uc, UC_ARM_REG_R3, &r3));
+    OK(uc_close(uc));
+    return r3;
+}
+
+static void it_end_check(const char *name, const char *insn, size_t size)
+{
+    IT_END_LOG log = {0, 0, false};
+    uint32_t r3 = it_end_run(insn, size, false, &log);
+
+    TEST_CHECK_(r3 == 0, "%s: the else instruction after it ran, r3 %u",
+                name, r3);
+}
+
+static void test_arm_it_state_across_block_ending_insns(void)
+{
+    it_end_check("isb", "\xbf\xf3\x6f\x8f", 4);
+    it_end_check("msr basepri", "\x80\xf3\x11\x88", 4);
+    it_end_check("wfi", "\x30\xbf", 2);
+    it_end_check("wfe", "\x20\xbf", 2);
+    it_end_check("yield", "\x10\xbf", 2);
+    it_end_check("vmsr fpscr", "\xe1\xee\x10\x0a", 4);
+    it_end_check("svc", "\x00\xdf", 2);
+}
+
+static void test_arm_it_state_at_exception_insns(void)
+{
+    IT_END_LOG log = {0, 0, false};
+
+    it_end_run("\x00\xbe", 2, true, &log);
+    TEST_CHECK_(log.interrupts == 1, "bkpt: interrupts %d", log.interrupts);
+    TEST_CHECK_(log.it == 0x14, "bkpt: it 0x%x", log.it);
+    log.interrupts = 0;
+    it_end_run("\x00\xde", 2, true, &log);
+    TEST_CHECK_(log.interrupts == 1, "udf: interrupts %d", log.interrupts);
+    TEST_CHECK_(log.it == 0x14, "udf: it 0x%x", log.it);
+}
+
 TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_mem_protect_joins_regions",
               test_arm_mem_protect_joins_regions},
@@ -7668,4 +7778,8 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_it_state_after_hooked_last_insn",
               test_arm_it_state_after_hooked_last_insn},
              {"test_arm_it_state_skipped_insns", test_arm_it_state_skipped_insns},
+             {"test_arm_it_state_across_block_ending_insns",
+              test_arm_it_state_across_block_ending_insns},
+             {"test_arm_it_state_at_exception_insns",
+              test_arm_it_state_at_exception_insns},
              {NULL, NULL}};
