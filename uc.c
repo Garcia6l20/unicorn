@@ -3657,6 +3657,17 @@ uc_err uc_ctl(uc_engine *uc, uc_control_type control, ...)
         }
         break;
 
+    case UC_CTL_ACCESS_TB_ITSTATE: {
+        uint32_t *itstate = va_arg(args, uint32_t *);
+
+        if (rw != UC_CTL_IO_READ || uc->arch != UC_ARCH_ARM ||
+            uc->access_tb_itstate == NULL ||
+            !uc->access_tb_itstate(uc, itstate)) {
+            err = UC_ERR_ARG;
+        }
+        break;
+    }
+
     default:
         err = UC_ERR_ARG;
         break;

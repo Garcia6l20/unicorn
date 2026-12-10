@@ -1008,6 +1008,16 @@ typedef enum uc_control_type {
      * architectures and for a read.
      * Write: @args = () */
     UC_CTL_BUS_SYNC_PC,
+    /**
+     * Read the IT state, ITSTATE[7:0] as in EPSR, that the translated block
+     * making the current guest access started with. Only meaningful inside
+     * a MMIO callback or a uc_cb_bus_access_t, where the CPU state holds the
+     * IT state 0 for a block that starts inside an IT block. The lookup
+     * searches the translated blocks, so a host asks for it only when it
+     * needs it. UC_ARCH_ARM only, UC_ERR_ARG on other architectures, for a
+     * write and outside an access.
+     * Read: @args = (uint32_t *) */
+    UC_CTL_ACCESS_TB_ITSTATE,
 } uc_control_type;
 
 /**
@@ -1176,6 +1186,8 @@ See sample_ctl.c for a detailed example.
 #define uc_ctl_arm_security(uc, enabled)                                       \
     uc_ctl(uc, UC_CTL_WRITE(UC_CTL_ARM_SECURITY, 1), (int)(enabled))
 #define uc_ctl_bus_sync_pc(uc) uc_ctl(uc, UC_CTL_WRITE(UC_CTL_BUS_SYNC_PC, 0))
+#define uc_ctl_access_tb_itstate(uc, ptr)                                      \
+    uc_ctl(uc, UC_CTL_READ(UC_CTL_ACCESS_TB_ITSTATE, 1), (ptr))
 #define uc_ctl_bus_filter(uc, page_cb, access_cb, user)                        \
     uc_ctl(uc, UC_CTL_WRITE(UC_CTL_BUS_FILTER, 3),                             \
            (uc_cb_bus_page_t)(page_cb), (uc_cb_bus_access_t)(access_cb),       \

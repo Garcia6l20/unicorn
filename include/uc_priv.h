@@ -426,6 +426,8 @@ struct uc_struct {
     uint64_t bus_refusals;
     void *bus_access_state;
     uc_args_uc_t bus_access_sync;
+    uintptr_t access_retaddr;
+    bool (*access_tb_itstate)(struct uc_struct *, uint32_t *);
     bool bus_fill_filter;
     bool bus_fill_fetch_each;
     uint32_t bus_fill_fetch_end;

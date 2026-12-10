@@ -7530,6 +7530,78 @@ static void test_arm_it_state_at_exception_insns(void)
     TEST_CHECK_(log.it == 0x14, "udf: it 0x%x", log.it);
 }
 
+typedef struct _TB_ITSTATE_LOG {
+    uc_err err;
+    uint32_t itstate;
+    int writes;
+} TB_ITSTATE_LOG;
+
+static void tb_itstate_write(uc_engine *uc, uint64_t offset, unsigned size,
+                             uint64_t value, void *user_data)
+{
+    TB_ITSTATE_LOG *log = user_data;
+
+    log->itstate = 0xffffffff;
+    log->err = uc_ctl_access_tb_itstate(uc, &log->itstate);
+    log->writes++;
+}
+
+static TB_ITSTATE_LOG tb_itstate_store(uint64_t start, const char *code,
+                                       size_t size, uint32_t r1)
+{
+    uc_engine *uc;
+    TB_ITSTATE_LOG log = {UC_ERR_OK, 0, 0};
+    uint32_t mmio = 0x40000000;
+    uint32_t outside = 0;
+
+    uc_common_setup(&uc, UC_ARCH_ARM, UC_MODE_THUMB | UC_MODE_MCLASS, code,
+                    size, UC_CPU_ARM_CORTEX_M33);
+    OK(uc_mem_write(uc, start, code, size));
+    OK(uc_mmio_map(uc, mmio, 0x1000, NULL, NULL, tb_itstate_write, &log));
+    OK(uc_reg_write(uc, UC_ARM_REG_R1, &r1));
+    OK(uc_reg_write(uc, UC_ARM_REG_R2, &mmio));
+    OK(uc_emu_start(uc, start | 1, start + size, 0, 0));
+    uc_assert_err(UC_ERR_ARG, uc_ctl_access_tb_itstate(uc, &outside));
+    OK(uc_close(uc));
+    return log;
+}
+
+static void test_arm_access_tb_itstate_after_isb(void)
+{
+    char code[] = "\x00\x29\x1c\xbf\xbf\xf3\x6f\x8f\x10\x60\x00\xbf";
+    TB_ITSTATE_LOG log =
+        tb_itstate_store(code_start, code, sizeof(code) - 1, 1);
+
+    TEST_CHECK(log.writes == 1);
+    TEST_CHECK(log.err == UC_ERR_OK);
+    TEST_CHECK(log.itstate == 0x18);
+    TEST_MSG("itstate 0x%x", log.itstate);
+}
+
+static void test_arm_access_tb_itstate_page_split(void)
+{
+    char code[] = "\x00\x29\x1c\xbf\x00\xbf\x10\x60\x00\xbf";
+    TB_ITSTATE_LOG log = tb_itstate_store(code_start + 0x1000 - 6, code,
+                                          sizeof(code) - 1, 1);
+
+    TEST_CHECK(log.writes == 1);
+    TEST_CHECK(log.err == UC_ERR_OK);
+    TEST_CHECK(log.itstate == 0x18);
+    TEST_MSG("itstate 0x%x", log.itstate);
+}
+
+static void test_arm_access_tb_itstate_outside_block(void)
+{
+    char code[] = "\x10\x60\x00\x29\x1c\xbf\x00\xbf\x00\xbf\x00\xbf";
+    TB_ITSTATE_LOG log =
+        tb_itstate_store(code_start, code, sizeof(code) - 1, 1);
+
+    TEST_CHECK(log.writes == 1);
+    TEST_CHECK(log.err == UC_ERR_OK);
+    TEST_CHECK(log.itstate == 0);
+    TEST_MSG("itstate 0x%x", log.itstate);
+}
+
 TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_mem_protect_joins_regions",
               test_arm_mem_protect_joins_regions},
@@ -7782,4 +7854,10 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
               test_arm_it_state_across_block_ending_insns},
              {"test_arm_it_state_at_exception_insns",
               test_arm_it_state_at_exception_insns},
+             {"test_arm_access_tb_itstate_after_isb",
+              test_arm_access_tb_itstate_after_isb},
+             {"test_arm_access_tb_itstate_page_split",
+              test_arm_access_tb_itstate_page_split},
+             {"test_arm_access_tb_itstate_outside_block",
+              test_arm_access_tb_itstate_outside_block},
              {NULL, NULL}};

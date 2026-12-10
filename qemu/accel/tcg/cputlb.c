@@ -248,6 +248,7 @@ static inline void tlb_n_used_entries_dec(CPUArchState *env, uintptr_t mmu_idx)
 }
 
 static void tlb_bus_access_sync(struct uc_struct *uc);
+static bool tlb_access_tb_itstate(struct uc_struct *uc, uint32_t *itstate);
 
 void tlb_init(CPUState *cpu)
 {
@@ -262,6 +263,7 @@ void tlb_init(CPUState *cpu)
         tlb_mmu_init(&env_tlb(env)->d[i], &env_tlb(env)->f[i], now);
     }
     cpu->uc->bus_access_sync = tlb_bus_access_sync;
+    cpu->uc->access_tb_itstate = tlb_access_tb_itstate;
 }
 
 /* flush_all_helper: run fn across all cpus
@@ -1080,6 +1082,7 @@ static uint64_t io_readx(CPUArchState *env, CPUIOTLBEntry *iotlbentry,
     MemoryRegion *mr;
     uint64_t val;
     MemTxResult r;
+    uintptr_t outer_retaddr;
 
     section = iotlb_to_section(cpu, iotlbentry->addr, iotlbentry->attrs);
     mr = section->mr;
@@ -1090,7 +1093,10 @@ static uint64_t io_readx(CPUArchState *env, CPUIOTLBEntry *iotlbentry,
     }
 
     uc->refuse_mmio = false;
+    outer_retaddr = uc->access_retaddr;
+    uc->access_retaddr = retaddr;
     r = memory_region_dispatch_read(uc, mr, mr_offset, &val, op, iotlbentry->attrs);
+    uc->access_retaddr = outer_retaddr;
     if (r != MEMTX_OK && uc->refuse_mmio) {
         CPUClass *cc = CPU_GET_CLASS(cpu);
         hwaddr physaddr = mr_offset +
@@ -1118,6 +1124,7 @@ static void io_writex(CPUArchState *env, CPUIOTLBEntry *iotlbentry,
     MemoryRegionSection *section;
     MemoryRegion *mr;
     MemTxResult r;
+    uintptr_t outer_retaddr;
 
     section = iotlb_to_section(cpu, iotlbentry->addr, iotlbentry->attrs);
     mr = section->mr;
@@ -1128,7 +1135,10 @@ static void io_writex(CPUArchState *env, CPUIOTLBEntry *iotlbentry,
     cpu->mem_io_pc = retaddr;
 
     uc->refuse_mmio = false;
+    outer_retaddr = uc->access_retaddr;
+    uc->access_retaddr = retaddr;
     r = memory_region_dispatch_write(uc, mr, mr_offset, val, op, iotlbentry->attrs);
+    uc->access_retaddr = outer_retaddr;
     if (r != MEMTX_OK && uc->refuse_mmio) {
         CPUClass *cc = CPU_GET_CLASS(cpu);
         hwaddr physaddr = mr_offset +
@@ -1622,6 +1632,25 @@ static void tlb_bus_access_sync(struct uc_struct *uc)
     }
 }
 
+static bool tlb_access_tb_itstate(struct uc_struct *uc, uint32_t *itstate)
+{
+#ifdef TARGET_ARM
+    TranslationBlock *tb;
+
+    if (uc->access_retaddr == 0) {
+        return false;
+    }
+    tb = tcg_tb_lookup(uc->tcg_ctx, uc->access_retaddr);
+    if (tb == NULL) {
+        return false;
+    }
+    *itstate = FIELD_EX32(tb->flags, TBFLAG_AM32, CONDEXEC);
+    return true;
+#else
+    return false;
+#endif
+}
+
 static bool bus_filter_allows(CPUArchState *env, CPUIOTLBEntry *iotlbentry,
                               target_ulong addr, hwaddr paddr, unsigned size,
                               MMUAccessType access_type, int mmu_idx,
@@ -1635,11 +1664,15 @@ static bool bus_filter_allows(CPUArchState *env, CPUIOTLBEntry *iotlbentry,
     uc_mem_type type =
         access_type == MMU_DATA_STORE ? UC_MEM_WRITE : UC_MEM_READ;
     int verdict;
+    uintptr_t outer_retaddr;
 
     state->retaddr = retaddr;
     uc->bus_access_state = state;
+    outer_retaddr = uc->access_retaddr;
+    uc->access_retaddr = retaddr;
     verdict = uc->bus_access_cb(uc, paddr, size, bus, type, value,
                                 uc->bus_filter_user);
+    uc->access_retaddr = outer_retaddr;
     uc->bus_access_state = NULL;
     tlb_hook_state_restore(env, state);
     if (verdict == UC_BUS_ALLOW) {
