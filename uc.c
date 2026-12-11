@@ -961,6 +961,7 @@ static bool mem_rw(uc_engine *uc, uint64_t address, uint8_t *bytes,
     }
     bus.secure = attrs->secure;
     bus.user = !attrs->privileged;
+    bus.debugger = attrs->debugger;
     return uc->rw_mem_attrs(&uc->address_space_memory, address, bytes, len, bus,
                             is_write);
 }

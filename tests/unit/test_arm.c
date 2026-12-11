@@ -2856,8 +2856,10 @@ static void test_arm_v8m_mmio_access(uc_engine *uc, V8M_RUN *run,
 {
     log->reads = 0;
     log->writes = 0;
-    log->read = (uc_mem_attrs){!log->read.secure, !log->read.privileged};
-    log->write = (uc_mem_attrs){!log->write.secure, !log->write.privileged};
+    log->read.secure = !log->read.secure;
+    log->read.privileged = !log->read.privileged;
+    log->write.secure = !log->write.secure;
+    log->write.privileged = !log->write.privileged;
     test_arm_v8m_run(uc, run, code_start, code_start + 4);
     TEST_CHECK(run->intno == -1);
     TEST_CHECK(log->writes == 1);
@@ -2910,6 +2912,52 @@ static void test_arm_v8m_mmio_attrs(void)
     test_arm_v8m_mmio_access(uc, &run, &log);
     TEST_CHECK(!log.write.secure && log.write.privileged);
     TEST_CHECK(!log.read.secure && log.read.privileged);
+    OK(uc_close(uc));
+}
+
+static void test_arm_v8m_mmio_attrs_debugger(void)
+{
+    uc_engine *uc;
+    V8M_RUN run;
+    V8M_MMIO_LOG log;
+    char code[] = "\x11\x60\x10\x68";
+    uint32_t word = 0;
+
+    uc = test_arm_v8m_mmio_open(code, sizeof(code) - 1, &run, &log);
+    log.read.debugger = true;
+    log.write.debugger = true;
+    test_arm_v8m_mmio_access(uc, &run, &log);
+    TEST_CHECK(!log.write.debugger);
+    TEST_CHECK(!log.read.debugger);
+
+    OK(uc_mem_write_attrs(uc, V8M_MMIO + 0x3c, &word, sizeof(word),
+                          (uc_mem_attrs){false, true, true}));
+    TEST_CHECK(log.write.debugger);
+    TEST_CHECK(log.write.privileged && !log.write.secure);
+    OK(uc_mem_read_attrs(uc, V8M_MMIO + 0x38, &word, sizeof(word),
+                         (uc_mem_attrs){true, false, true}));
+    TEST_CHECK(log.read.debugger);
+    TEST_CHECK(log.read.secure && !log.read.privileged);
+
+    OK(uc_mem_write_attrs(uc, V8M_MMIO + 0x3c, &word, sizeof(word),
+                          (uc_mem_attrs){false, true, false}));
+    TEST_CHECK(!log.write.debugger);
+    OK(uc_mem_read_attrs(uc, V8M_MMIO + 0x38, &word, sizeof(word),
+                         (uc_mem_attrs){false, true, false}));
+    TEST_CHECK(!log.read.debugger);
+
+    log.write.debugger = true;
+    log.read.debugger = true;
+    OK(uc_mem_write(uc, V8M_MMIO + 0x34, &word, sizeof(word)));
+    TEST_CHECK(!log.write.debugger);
+    OK(uc_mem_read(uc, V8M_MMIO + 0x30, &word, sizeof(word)));
+    TEST_CHECK(!log.read.debugger);
+
+    log.write.debugger = true;
+    log.read.debugger = true;
+    test_arm_v8m_mmio_access(uc, &run, &log);
+    TEST_CHECK(!log.write.debugger);
+    TEST_CHECK(!log.read.debugger);
     OK(uc_close(uc));
 }
 
@@ -7787,6 +7835,8 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
              {"test_arm_v8m_banked_special", test_arm_v8m_banked_special},
              {"test_arm_v8m_fault_status", test_arm_v8m_fault_status},
              {"test_arm_v8m_mmio_attrs", test_arm_v8m_mmio_attrs},
+             {"test_arm_v8m_mmio_attrs_debugger",
+              test_arm_v8m_mmio_attrs_debugger},
              {"test_arm_v8m_mmio_attrs_sau", test_arm_v8m_mmio_attrs_sau},
              {"test_arm_v8m_mmio_attrs_chained",
               test_arm_v8m_mmio_attrs_chained},

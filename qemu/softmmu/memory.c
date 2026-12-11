@@ -181,7 +181,7 @@ static MemTxResult mmio_read_attrs_wrapper(struct uc_struct *uc, void *opaque,
                                            unsigned size, MemTxAttrs attrs)
 {
     mmio_cbs *cbs = (mmio_cbs *)opaque;
-    uc_mem_attrs bus = {attrs.secure, !attrs.user};
+    uc_mem_attrs bus = {attrs.secure, !attrs.user, attrs.debugger};
 
     addr = addr & ((target_ulong)(-1));
     uc->refuse_mmio = false;
@@ -196,7 +196,7 @@ static MemTxResult mmio_write_attrs_wrapper(struct uc_struct *uc, void *opaque,
                                             unsigned size, MemTxAttrs attrs)
 {
     mmio_cbs *cbs = (mmio_cbs *)opaque;
-    uc_mem_attrs bus = {attrs.secure, !attrs.user};
+    uc_mem_attrs bus = {attrs.secure, !attrs.user, attrs.debugger};
 
     addr = addr & ((target_ulong)(-1));
     uc->refuse_mmio = false;

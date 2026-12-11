@@ -362,12 +362,17 @@ typedef void (*uc_cb_mmio_write_t)(uc_engine *uc, uint64_t offset,
  * UC_CTL_UC_USE_EXIT_AFTER_INSN: the run ends after the instruction, its
  * access done once. uc_emu_stop() from the callback
  * repeats the access on resume. A uc_mem_read() or uc_mem_write() of the
- * region carries secure false and privileged true. uc_mem_read_attrs() and
- * uc_mem_write_attrs() carry the attributes they are given.
+ * region carries secure false, privileged true and debugger false.
+ * uc_mem_read_attrs() and uc_mem_write_attrs() carry the attributes they are
+ * given. debugger tells a host access that stands for a debugger from an
+ * access the emulated CPU makes: only uc_mem_read_attrs() and
+ * uc_mem_write_attrs() can set it, and a CPU access always carries false. It
+ * has no effect on the access itself.
  */
 typedef struct uc_mem_attrs {
     bool secure;
     bool privileged;
+    bool debugger;
 } uc_mem_attrs;
 
 /**
