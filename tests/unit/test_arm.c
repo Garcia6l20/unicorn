@@ -3577,6 +3577,46 @@ static void test_arm_bus_filter_raz_wi(void)
     OK(uc_close(uc));
 }
 
+static void test_arm_bus_filter_attrs_debugger(void)
+{
+    uc_engine *uc;
+    V8M_RUN run;
+    BUS_LOG log;
+    char code[] = "\x10\x60\x11\x68";
+    uint32_t word = BUS_WORD;
+
+    uc = test_arm_v8m_open(code, sizeof(code) - 1, &run);
+    test_arm_bus_put(uc, BUS_PAGE, BUS_WORD);
+    test_arm_bus_log(&log, BUS_PAGE, UC_BUS_FILTER_DATA, UC_BUS_ALLOW);
+    test_arm_bus_install(uc, &log);
+    OK(uc_mem_write_attrs(uc, BUS_PAGE, &word, sizeof(word),
+                          (uc_mem_attrs){true, true, true}));
+    OK(uc_mem_read_attrs(uc, BUS_PAGE, &word, sizeof(word),
+                         (uc_mem_attrs){true, true, true}));
+    TEST_CHECK(log.accesses == 0);
+    log.page_attrs.debugger = true;
+    log.attrs.debugger = true;
+    test_arm_v8m_reg(uc, UC_ARM_REG_R0, 0x55aa);
+    test_arm_v8m_reg(uc, UC_ARM_REG_R2, BUS_PAGE);
+    test_arm_v8m_run(uc, &run, code_start, code_start + 4);
+    TEST_CHECK(run.intno == -1);
+    TEST_CHECK(log.page_fills > 0);
+    TEST_CHECK(log.accesses == 2);
+    TEST_CHECK(!log.page_attrs.debugger);
+    TEST_CHECK(!log.attrs.debugger);
+
+    test_arm_v8m_reg(uc, UC_ARM_REG_CONTROL, 1);
+    log.page_attrs.debugger = true;
+    log.attrs.debugger = true;
+    test_arm_v8m_run(uc, &run, code_start, code_start + 4);
+    TEST_CHECK(run.intno == -1);
+    TEST_CHECK(log.accesses == 4);
+    TEST_CHECK(!log.page_attrs.debugger);
+    TEST_CHECK(!log.attrs.debugger);
+    TEST_CHECK(!log.attrs.privileged);
+    OK(uc_close(uc));
+}
+
 static void test_arm_bus_filter_fault(void)
 {
     uc_engine *uc;
@@ -7852,6 +7892,8 @@ TEST_LIST = {{"test_arm_nop", test_arm_nop},
               test_arm_split_page_remove_cache},
              {"test_arm_bus_filter_fetch_first",
               test_arm_bus_filter_fetch_first},
+             {"test_arm_bus_filter_attrs_debugger",
+              test_arm_bus_filter_attrs_debugger},
              {"test_arm_bus_filter_fast", test_arm_bus_filter_fast},
              {"test_arm_bus_filter_per_entry", test_arm_bus_filter_per_entry},
              {"test_arm_bus_filter_sau_downgrade",
